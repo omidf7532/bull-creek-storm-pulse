@@ -1,0 +1,200 @@
+```{r}
+library(readr)
+library(dplyr)
+library(lubridate)
+library(sf)
+library(ggplot2)
+library(knitr)
+
+tz_project <- "America/Los_Angeles"
+
+event <- read_csv(
+  "data/event_with_effective_precipitation.csv",
+  col_types = cols(time = col_character()),
+  show_col_types = FALSE
+) |>
+  mutate(
+    time = ymd_hms(time, tz = "UTC") |>
+      with_tz(tz_project)
+  )
+
+reaches <- st_read(
+  "outputs/reaches_analysis.gpkg",
+  layer = "reaches_analysis",
+  quiet = TRUE
+)
+
+pulse_table <- read_csv(
+  "outputs/reach_pulse_table.csv",
+  show_col_types = FALSE
+)
+```
+
+---
+title: "Storm Pulse Through a Synthetic Watershed"
+author: "Omid Fouladpouri"
+format:
+  html:
+    toc: true
+    code-fold: true
+execute:
+  warning: false
+  message: false
+---
+
+# Project overview
+
+Bull Creek, California, analyzed upstream of USGS-11476600.
+
+# Study event
+
+The analyzed event is December 1–2, 2012. Precipitation observations came from the Fortuna station, and discharge observations came from USGS-11476600.
+
+# Storm and data preparation
+
+- Precipitation units: inches, converted to millimeters
+- Discharge units: ft³/s, converted to m³/s
+- Time zone: America/Los_Angeles
+- Hourly event rows: 48
+- Missing event values: none
+
+# Effective precipitation
+
+The basin-wide runoff coefficient was 0.643.
+
+ effective precipitation = runoff coefficient × precipitation
+
+Effective precipitation is calculated rainfall excess, not a separate observed precipitation dataset.
+
+# Network and routing
+
+The synthetic network uses Strahler stream order and geometry-based reach lengths. Pulse routing uses lagged network travel time and does not represent measured physical velocity or reach-scale discharge.
+
+# Animation
+
+![](outputs/storm_animation.gif)
+
+# Assumptions and limitations
+
+This project uses one storm, one gage-delineated basin, a basin-wide runoff coefficient, and a length-based effective travel-time model.
+
+```         
+ Render by clicking **Render** in RStudio.  ## Checkpoint  Confirm that `index.html` renders and that the GIF appears using the relative path:  ```text outputs/storm_animation.gif
+```
+
+```{r}
+metrics <- tibble(
+  metric = c(
+    "Storm period",
+    "Total precipitation (mm)",
+    "Total effective precipitation (mm)",
+    "Runoff coefficient",
+    "Maximum hourly precipitation (mm)",
+    "Maximum observed discharge (m³/s)",
+    "Longest network travel time (hr)"
+  ),
+  value = c(
+    "December 1–2, 2012",
+    round(sum(event$precip_mm), 2),
+    round(sum(event$effective_precipitation_mm), 2),
+    0.643,
+    round(max(event$precip_mm), 2),
+    round(max(event$discharge_m3s), 2),
+    4.90
+  )
+)
+
+kable(metrics)
+```
+
+```{r}
+ggplot() +
+  geom_sf(
+    data = reaches,
+    aes(size = factor(strahler_order)),
+    color = "steelblue"
+  ) +
+  scale_size_discrete(name = "Strahler order") +
+  theme_void() +
+  labs(
+    title = "Bull Creek synthetic stream network",
+    subtitle = "NAD83 / UTM Zone 10N"
+  )
+```
+
+```{r}
+ggplot(event, aes(x = time, y = discharge_m3s)) +
+  geom_line(color = "steelblue", linewidth = 0.8) +
+  geom_point(
+    data = event |> slice_max(discharge_m3s, n = 1),
+    color = "red",
+    size = 2
+  ) +
+  theme_minimal() +
+  labs(
+    title = "Observed Bull Creek discharge",
+    x = "Time",
+    y = "Discharge (m³/s)"
+  )
+```
+
+```{r}
+ggplot(event, aes(x = time, y = precip_mm)) +
+  geom_col(
+    width = 3600,
+    fill = "steelblue"
+  ) +
+  geom_point(
+    data = event |> slice_max(precip_mm, n = 1),
+    color = "red",
+    size = 2
+  ) +
+  theme_minimal() +
+  labs(
+    title = "Hourly precipitation",
+    x = "Time",
+    y = "Precipitation (mm)"
+  )
+```
+
+# Network structure and routing
+
+The basin contains 2,785 reaches in the analysis network. Reaches are classified using Strahler stream order, ranging from 1 to 6. Reach length is calculated from projected stream geometry in meters.
+
+The network uses `reach_id` as the reach identifier. `from_node` and `to_node` describe upstream and downstream connectivity. The effective travel-time coefficient is 0.25 hr/km, or 0.00025 hr/m.
+
+Cumulative travel time at a junction uses the slowest upstream path:
+
+cumulative time =
+maximum upstream cumulative time + reach travel time
+
+This is a modeled lag-time representation, not measured physical velocity.
+Animation results
+The animation contains three synchronized panels:
+1. Synthetic stream network and lagged pulse.
+2. Observed discharge hydrograph.
+3. Hourly precipitation bars.
+The observed discharge hydrograph is not a modeled outlet hydrograph.
+Assumptions and limitations
+- Only one storm event was analyzed.
+- The storm period is December 1–2, 2012.
+- Effective precipitation uses one basin-wide runoff coefficient of 0.643.
+- Effective precipitation is calculated rainfall excess, not a separate observation.
+- Reach travel time is based only on reach length and an assumed coefficient.
+- Physical channel velocity, channel depth, and reach-scale discharge were not measured.
+- The animation shows relative pulse arrival, not flood depth or inundation.
+- No subbasins, 3D terrain, return intervals, or advanced infiltration model were used.
+- The observed hydrograph remains separate from the modeled pulse signal.
+Data sources and software
+Precipitation data came from the Fortuna station dataset. Discharge data came from USGS gage 11476600. The synthetic stream network was prepared in ArcGIS Pro from the existing Fill-derived workflow.
+
+Analysis was completed in RStudio using R packages including:
+- readr
+- dplyr
+- lubridate
+- ggplot2
+- sf
+- igraph
+- patchwork
+- gifski
+- knitr
